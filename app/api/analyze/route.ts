@@ -34,7 +34,8 @@ import {
   type SampleBlock,
 } from "@/lib/sampler";
 
-export const maxDuration = 120;
+// gpt-4o writing a ~2,000-word Hebrew essay can take a few minutes.
+export const maxDuration = 300;
 
 /** Raw request body (compressed or not). */
 const MAX_BODY_BYTES = 400 * 1024;
@@ -165,7 +166,7 @@ export async function POST(request: Request) {
     try {
       const report = await analyzeChatWithOpenAI({
         payload,
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(110_000)]),
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(285_000)]),
       });
       await putCachedReport(hash, report, DEFAULT_MODEL);
       return json({ report, cached: false });

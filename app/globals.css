@@ -17,6 +17,8 @@
   --color-roast-deep: #b51f50;
   --color-marker: #f4de52;
   --color-bubble: #dcf5d0;
+  /* Quote bubbles inside the essay */
+  --color-cream: #fffcf2;
 
   /* Sequential ramp (one hue, light → dark) for the calendar heatmap */
   --color-heat-0: #e1e6dc;
@@ -67,6 +69,24 @@ body {
 }
 .bubble-out {
   border-start-end-radius: 4px;
+}
+
+/* WhatsApp-style tail on the bubble's top start corner (right edge in RTL). */
+.wa-tail {
+  position: relative;
+}
+.wa-tail::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline-start: -7px;
+  width: 8px;
+  height: 12px;
+  background: inherit;
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+[dir="rtl"] .wa-tail::before {
+  clip-path: polygon(0 0, 100% 0, 0 100%);
 }
 
 @keyframes bubble-pop {

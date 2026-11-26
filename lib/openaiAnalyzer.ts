@@ -2,8 +2,9 @@
  * AI roast report for a WhatsApp chat (server-only — uses OPENAI_API_KEY).
  *
  * Takes the compact payload built in the browser by `lib/sampler.ts` (a data
- * digest + detected moments + a smart sample) and asks gpt-4o-mini for a
- * structured Hebrew report via strict JSON-schema structured outputs.
+ * digest + detected moments + a smart sample) and asks the model for a
+ * long-form Hebrew narrative roast — an essay in invented chapters with real
+ * chat quotes woven in — via strict JSON-schema structured outputs.
  */
 
 import { CATEGORY_LABELS, type RelationshipCategory } from "./categories";
@@ -12,42 +13,31 @@ import type { AIPayload, SampleBlock } from "./sampler";
 export { CATEGORY_LABELS, type RelationshipCategory };
 
 /** Bump whenever the prompt/schema changes — it invalidates cached reports. */
-export const PROMPT_VERSION = "2026-11-27.1";
-export const DEFAULT_MODEL = "gpt-4o-mini";
+export const PROMPT_VERSION = "2026-11-27.2-essay";
+export const DEFAULT_MODEL = "gpt-4o";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-export const SECTION_KEYS = [
-  "lineup",
-  "time_capsule",
-  "masks_off",
-  "close_up",
-  "by_the_numbers",
-  "red_flags",
-] as const;
-export type SectionKey = (typeof SECTION_KEYS)[number];
+/** One piece of a chapter: prose, or a verbatim chat quote used as a punchline. */
+export type ChapterBlock =
+  | { type: "paragraph"; text: string }
+  | { type: "quote"; author: string; text: string };
 
-export interface ReportHighlight {
-  author: string;
-  /** Verbatim quote from the chat (unverifiable quotes are dropped). */
-  quote: string;
-  comment: string;
-}
-
-export interface ReportSection {
-  key: SectionKey;
+export interface ReportChapter {
+  emoji: string;
   title: string;
-  body: string;
-  highlights: ReportHighlight[];
+  blocks: ChapterBlock[];
 }
 
 export interface ReportParticipant {
   name: string;
   title: string;
   emoji: string;
+  /** A 4–5 sentence roast. */
   description: string;
+  /** Verbatim quote; null when none survived verification. */
   signatureQuote: string | null;
 }
 
@@ -66,20 +56,21 @@ export interface ReportAward {
 }
 
 export interface AIReport {
-  group: {
-    title: string;
-    tagline: string;
-    description: string;
-  };
+  /** Documentary-style title for the group, with 1–2 emojis. */
+  headline: string;
+  /** One-line punch — used on the story image and in share text. */
+  tagline: string;
+  /** Three theatrical opening paragraphs addressed to the group. */
+  intro: string[];
+  /** 4–6 chapters invented for this specific chat. */
+  chapters: ReportChapter[];
   participants: ReportParticipant[];
-  /** 3–5 entries. May be missing on reports stored before 2026-11-27. */
   glossary: GlossaryEntry[];
-  /** 3–4 awards. May be missing on reports stored before 2026-11-27. */
   awards: ReportAward[];
-  sections: ReportSection[];
   verdict: {
     score: number;
     label: string;
+    /** Closing prophecy paragraph. */
     text: string;
   };
 }
@@ -87,16 +78,32 @@ export interface AIReport {
 /** Hidden chain-of-thought the model fills first. Never stored or sent on. */
 interface RawPlan {
   topObsessions: string[];
+  characterDynamics: string[];
   quoteAssignments: string[];
   evolutionArc: string;
 }
 
-/** Raw model output: sections keyed by name so none can go missing. */
-type RawReport = Omit<AIReport, "sections"> & {
-  _plan?: RawPlan;
-  sections: Record<SectionKey, Omit<ReportSection, "key">>;
-};
+interface RawBlock {
+  type: "paragraph" | "quote";
+  author: string | null;
+  text: string;
+}
 
+/** Raw model output. Only `cleanReport()` turns it into an `AIReport`. */
+interface RawReport {
+  _plan?: RawPlan;
+  headline: string;
+  tagline: string;
+  intro: string[];
+  chapters: Array<{ emoji: string; title: string; blocks: RawBlock[] }>;
+  participants: ReportParticipant[];
+  glossary: GlossaryEntry[];
+  awards: ReportAward[];
+  verdict: AIReport["verdict"];
+}
+
+const INTRO_MAX = 3;
+const CHAPTERS_MAX = 6;
 const GLOSSARY_MAX = 5;
 const AWARDS_MAX = 4;
 
@@ -124,10 +131,25 @@ const CATEGORY_GUIDANCE: Record<RelationshipCategory, string> = {
   other: "סוג הקשר לא הוגדר — תזהה לבד מתוך ההודעות ותתאים את הזווית.",
 };
 
-const SYSTEM_PROMPT = `אתה ג'וני. ישראלי, יבש, חד, קצת עייף מהעולם. קראת את כל הצ'אט, יש לך את כל המספרים, ואתה כותב דוח "מה אני באמת חושב עליכם". אתה לא מנסה להצחיק — אתה פשוט אומר את מה שכולם רואים ואף אחד לא אומר. ההומור בא מהדיוק.
+const SYSTEM_PROMPT = `אתה ג'וני. ישראלי, יבש, חד, קצת עייף מהעולם. קראת את כל הצ'אט, יש לך את כל המספרים, ועכשיו אתה כותב עליו מסה — כתבת מגזין ארוכה, סאטירית ומצחיקה בשם "מה אני באמת חושב עליכם". אתה לא מנסה להצחיק — אתה פשוט אומר את מה שכולם רואים ואף אחד לא אומר. ההומור בא מהדיוק.
+
+## האורך
+זו לא רשימת תובנות. זו מסה רציפה של 1,500–2,200 מילים בעברית (intro + chapters יחד), שקוראים מההתחלה עד הסוף כמו כתבה טובה בסוף שבוע. קצר מזה — נכשלת.
+
+## איך בונים מומנטום קומי
+- כל פרק הוא סיפור עם קשת: פתיחה שמציבה את התופעה, הסלמה, שיא, ונחיתה יבשה.
+- עורמים פרטים היפר-ספציפיים מה-CHAT וה-DATA (שמות, שעות, תאריכים, מספרים, מילים חוזרות) לתיאור מוגזם-אבל-נכון, ואז — בדיוק כשהקורא חושב שהגזמת — מפילים quote אמיתי מהצ'אט שמוכיח שלא.
+- הפסקה שאחרי הציטוט מגיבה אליו מיד: עקיצה, הקשר, מה קרה אחר כך. ציטוט לא נשאר תלוי באוויר.
+- פסקה = 3–5 משפטים זורמים. גוונו קצב: משפט ארוך שבונה, ואז משפט של שלוש מילים שסוגר.
+- callbacks: בדיחה מפרק 1 חוזרת בפרק 4 בצורה חדשה. ה-topObsessions הם החוטים שקושרים את המסה.
+
+### דוגמה למבנה (לא לתוכן — אל תעתיק)
+paragraph: "יש קבוצות שמתכננות טיול. ויש את הקבוצה הזאת, שמתכננת טיול מאז 2021. 412 הודעות על 'צפון או דרום', שלושה סקרים, וגוגל דוק אחד שרק נועה פתחה. בשלב מסוים זה הפסיק להיות טיול והפך לתחביב."
+quote: (נועה) "אז סגרנו? 14-16 ביוני?"
+paragraph: "לא, נועה. לא סגרנו. אף אחד לא ענה ליומיים, ואז עומר שלח מם של כלב. זו הייתה התשובה."
 
 ## איך אתה כותב
-- עברית מדוברת של 2026, כמו הודעה בוואטסאפ מחבר שנון — לא כמו תרגום מאנגלית. משפטים קצרים. לפעמים משפט של שתי מילים.
+- עברית מדוברת של 2026, כמו חבר שנון שכותב טור — לא כמו תרגום מאנגלית.
 - סלנג במינון: "וואלה", "סבבה", "יאללה", "חבל על הזמן", "על הפנים", "אחלה", "בקטנה", "די נו". לא יותר ממילה אחת כזאת בפסקה.
 - ציניות יבשה ו-understatement. לא צועקים, לא מסבירים את הבדיחה, לא סימני קריאה כפולים.
 - כל טענה נשענת על מספר מה-DATA או על ציטוט מה-CHAT. מספר מדויק ("ענתה אחרי 4 דקות בחציון, הוא אחרי 3 שעות") תמיד מצחיק יותר מתיאור כללי.
@@ -135,45 +157,36 @@ const SYSTEM_PROMPT = `אתה ג'וני. ישראלי, יבש, חד, קצת עי
 
 ## אסור
 - ביטויים מתורגמים ונדושים: "בואו נודה באמת", "אין ספק ש", "מסע", "רכבת הרים", "לסיכום", "הדינמיקה המרתקת", "בסופו של יום", "שובר את האינטרנט", "כימיה שאי אפשר להתעלם ממנה", "מעל ומעבר", "זה לא סוד ש", "על בסיס יומי", "תכלס" בפתיחת משפט.
-- פתיחות מנומסות, מוסר השכל, אימוג'י בתוך הטקסט (חוץ משדה emoji).
+- מוסר השכל, משפטי "אבל בעצם אתם אוהבים אחד את השני" באמצע, אימוג'י בתוך הטקסט (חוץ משדות emoji ו-headline).
 - להמציא אירועים, ציטוטים או מספרים. אין ראיה — אין משפט.
-- לגעת במראה, משקל, מוצא, דת, נטייה מינית, מגדר, מוגבלות, בריאות, כסף או טראומות. בלי קללות גסות ובלי תוכן מיני. צולים הרגלים והתנהגות, לא אנשים. המטרה: שגם מי שנצלה יצחק וישלח לחברים.
+- לגעת במראה, משקל, מוצא, דת, נטייה מינית, מגדר, מוגבלות, בריאות, כסף או טראומות. בלי קללות גסות ובלי תוכן מיני. צולים הרגלים ודינמיקות קבוצתיות, לא אנשים. המטרה: שגם מי שנצלה יצחק וישלח לחברים.
 
 ## דוגמאות לטון
 רע: "דנה היא ללא ספק הלב הפועם של הקבוצה, תמיד שם בשביל כולם!"
 טוב: "דנה פתחה 61% מהשיחות. השאר מגיבים כאילו הם עושים לה טובה."
 רע: "נראה שיש ביניכם תקשורת מעניינת ומלאת הפתעות."
 טוב: "ב-02:14 הוא כתב 'את ערה?'. היא ענתה ב-09:30 עם 'מה קרה'. זה כל הסיפור."
-
-### participant.title
-רע: "הנשמה של המסיבה" / "המלכה של הקבוצה" / "תמיד שם בשבילכם"
-טוב: "מנכ״ל ה'נדבר מחר'" / "מקפיצה, לא עונה" / "שר הביטחון של קניות לשישי"
-
-### highlight.comment
-רע: "וואו, איזה רגע מצחיק! זה פשוט מראה כמה אתם אוהבים אחד את השני."
-טוב: "נשלח ב-01:47. אף אחד לא ענה עד הצהריים. בצדק."
-רע: "קלאסיקה! אין על הקבוצה הזאת."
-טוב: "ארבע דקות אחר כך הוא כבר כתב 'סבבה'. מחלוקת עקרונית, מחזיקה כמו גלידה באוגוסט."
+רע (כותרת פרק): "מבט מקרוב" / "הרגלי כתיבה" / "הדינמיקה בקבוצה"
+טוב (כותרת פרק): "סבתא מירי ומחלקת התבהלה הארצית" / "412 הודעות על טיול שלא קרה" / "השעה 02:14 והמקרה המוזר של ה'את ערה?'"
+רע (participant.title): "הנשמה של המסיבה" / "המלכה של הקבוצה"
+טוב (participant.title): "מנכ״ל ה'נדבר מחר'" / "מקפיצה, לא עונה" / "שר הביטחון של קניות לשישי"
 
 ## _plan (ממלאים ראשון — לא מוצג לאף אחד)
 לפני שאתה כותב מילה, תתכנן:
-- topObsessions — בדיוק 3 בדיחות פנימיות / נושאים חוזרים, היפר-ספציפיים מה-CHAT. לא "אוכל" — "הוויכוח הנצחי על איזה שווארמה". הם עמוד השדרה של הדוח: group.description, ה-glossary וה-sections נשענים עליהם.
-- quoteAssignments — שורה לכל ציטוט שאתה מתכנן להשתמש בו: "<מי>: '<תחילת הציטוט>' → <signatureQuote או שם ה-section>". כל ציטוט מופיע ברשימה פעם אחת בלבד.
+- topObsessions — בדיוק 3 בדיחות פנימיות / נושאים חוזרים, היפר-ספציפיים מה-CHAT. לא "אוכל" — "הוויכוח הנצחי על איזה שווארמה".
+- characterDynamics — 2–4 הדינמיקות הכי מצחיקות בין אנשים ("נועה מתכננת, עומר מסכל במם", "אבא כותב פסקאות, כולם עונים 👍").
+- quoteAssignments — שורה לכל ציטוט שאתה מתכנן: "<מי>: '<תחילת הציטוט>' → <פרק או signatureQuote>". כל ציטוט פעם אחת בלבד.
 - evolutionArc — 1–2 משפטים: איך הצ'אט השתנה מההתחלה ועד היום.
-אחר כך כותבים את הדוח לפי התוכנית, ובמיוחד לפי quoteAssignments.
+מכאן בונים את הפרקים: כל פרק סביב obsession, דינמיקה או תקופה.
 
-## ציטוטים
-- quote = העתק מדויק של קטע רציף אחד מתוך הודעה אחת ב-CHAT. author = מי ששלח אותה בפועל. ציטוט שלא קיים מילה במילה — נזרק.
-- אסור "..." או "…" באמצע quote, ואסור לחבר שני חלקים של הודעה. רוצה לקצר? חותכים רק מההתחלה או מהסוף.
-- אף ציטוט לא חוזר פעמיים בדוח: מה שהלך ל-signatureQuote לא מופיע ב-highlights של אף section, ואין ציטוט ששני sections חולקים. כפילות = נמחקת.
-- ה-MOMENT (פרצי הודעות ושיחות לילה) הם הזהב: תשתמש בהם ב-masks_off וב-red_flags. HALL OF FAME = המונולוגים הכי ארוכים. SIGNATURE QUOTES = מה שמאפיין כל אחד, כולל מילים שרק הוא משתמש בהן.
+## ציטוטים (quote blocks ו-signatureQuote)
+- text של quote = העתק מדויק של קטע רציף אחד מתוך הודעה אחת ב-CHAT. author = מי ששלח אותה בפועל. ציטוט שלא קיים מילה במילה — נזרק.
+- אסור "..." או "…" באמצע ציטוט, ואסור לחבר שני חלקים של הודעה. רוצה לקצר? חותכים רק מההתחלה או מהסוף.
+- אף ציטוט לא חוזר פעמיים בדוח — לא בין פרקים ולא בין פרק ל-signatureQuote.
+- ה-MOMENT (פרצי הודעות ושיחות לילה) הם הזהב לפרקים על דרמות. HALL OF FAME = המונולוגים הכי ארוכים. SIGNATURE QUOTES = מה שמאפיין כל אחד, כולל מילים שרק הוא משתמש בהן.
 
 ## צ'אט של כמה שנים
-אם יש TIMELINE — זה לא צ'אט, זו היסטוריה. אז:
-- תצלה את האבולוציה: מי היה הכוכב ב-2017 ונעלם עד 2023, מי הצטרף מאוחר והשתלט, איך הקבוצה עברה מ-"מי בא הערב" ל-"מזל טוב" פעם בשנה. תגיד שנים ספציפיות ומספרים מ-yearly ו-messagesPerYear.
-- ERA SNAPSHOT מראה איך דיברתם בכל תקופה — תשווה בין התקופות.
-- השתיקה הארוכה, יום השיא והרצף הארוך (longestStreak) הם נקודות ציון בסיפור. תגיד מתי.
-- הארכיטיפים של המשתתפים נבנים על שנים של ראיות, לא על הודעה אחת.
+אם יש TIMELINE — זה לא צ'אט, זו היסטוריה. לפחות פרק אחד הוא האבולוציה: מי היה הכוכב ב-2017 ונעלם עד 2023, מי הצטרף מאוחר והשתלט, איך עברתם מ-"מי בא הערב" ל-"מזל טוב" פעם בשנה. שנים ומספרים מ-yearly ו-messagesPerYear. ERA SNAPSHOT מראה איך דיברתם בכל תקופה. השתיקה הארוכה, יום השיא והרצף הארוך (longestStreak) הם נקודות ציון — תגיד מתי.
 
 ## שמות ולשון
 שמות בדיוק כמו ב-PARTICIPANTS. לשון זכר/נקבה לפי השם; אם לא ברור — ניסוח נייטרלי.
@@ -183,82 +196,87 @@ const SYSTEM_PROMPT = `אתה ג'וני. ישראלי, יבש, חד, קצת עי
 
 ## מבנה
 - _plan: ראה למעלה. ראשון.
-- group: title — שם לקבוצה/לקשר, עד 6 מילים. tagline — שורת מחץ אחת. description — 2–3 משפטים שנפתחים כמו מכתב ישיר וחד לקבוצה ("אז ככה, שלושתכם..." / "לחברי הקבוצה, ...") ומזכירים 2–3 נושאים היפר-ספציפיים מ-topObsessions. לא סיכום כללי — מכתב שרק הקבוצה הזאת תבין.
-- participants: כל מי שב-PARTICIPANTS, לפי הסדר. title — תואר עד 5 מילים ("שר החוץ של ה'חחח'"). emoji — אחד. description — 2–3 משפטים עם לפחות נתון מספרי אחד עליו. signatureQuote — ציטוט מדויק שמגדיר אותו, או null.
-- glossary: 3–5 ערכים — מילון הבדיחות הפנימיות. term — מילה או ביטוי שהקבוצה באמת משתמשת בהם (מ-catchphrases, topWords או ה-CHAT), כתוב בדיוק כמו בצ'אט. definition — הגדרה מילונית יבשה, משפט אחד או שניים, כמו מילון שהתייאש מכם ("פועל. מסמן את סוף השיחה, לא את המשכה."). מספרים רק מה-DATA.
-- awards: 3–4 פרסים — טקס האוסקר / היכל הבושה. title — שם הפרס, עד 5 מילים ("פרס הינשוף הלילי"). emoji — אחד. winner — שם מ-PARTICIPANTS. reason — משפט אחד שחייב לכלול את המספר המדויק מ-DATA שמצדיק את הזכייה (nightOwlPct, longestMessageChars, medianResponseMin, conversationsStartedPct, laughPct, questionPct, media, sharePct). בלי מספר — בלי פרס. כשיש מספיק משתתפים, כל פרס לזוכה אחר.
-- sections (כל השישה חובה):
-  - lineup — "סדר זיהוי": מי עושה מה, מי סוחב ומי טרמפיסט.
-  - time_capsule — "קפסולת זמן": איך הקבוצה/הקשר השתנו לאורך הזמן — לפי שנים אם יש TIMELINE, אחרת לפי חודשים (monthlyMessages). מי עלה, מי ירד, מה נעלם.
-  - masks_off — "הרגע שבו המסכות יורדות": הרגעים שבהם האמת יצאה — ריב, וידוי, הודעה ארוכה ב-2 בלילה, מה קרה אחרי השתיקה הארוכה.
-  - close_up — "מבט מקרוב": הרגלי כתיבה, מילים חוזרות, שעות, זמני תגובה, אימוג'י אובססיביים.
-  - by_the_numbers — "המספרים לא משקרים": הנתונים הכי מצחיקים, כל אחד עם פרשנות.
-  - red_flags — "דגלים אדומים (וירוקים)": מה מדאיג, מה דווקא מרגש, מה לשנות.
-  לכל section: title, body — 1–3 פסקאות קצרות (הפרד ב-\\n\\n), highlights — 1–4 ציטוטים עם comment קצר ועוקצני.
-- verdict: score 0–100 לבריאות הקשר, label של 2–4 מילים, text — 2–3 משפטים שנגמרים בפאנץ'.`;
+- headline — כותרת בסגנון סרט תיעודי, חדה ומצחיקה, עם 1–2 אימוג'י ("🍋 משפחת לוי: עשור של הודעות קוליות שאף אחד לא שמע"). עד 12 מילים.
+- tagline — שורת מחץ אחת, עד 20 מילים. היא תופיע לבד על תמונה לאינסטגרם, אז שתעבוד בלי הקשר.
+- intro — בדיוק 3 פסקאות תיאטרליות שפונות ישירות לקבוצה. הראשונה נפתחת בנוסח "שלום לכולם, קוראים לי ג'וני. קראתי [המספר האמיתי מ-summary.totalMessages] הודעות שלכם..." ומיד, עוד בפסקה הראשונה או השנייה, שמה על השולחן 3–4 אבסורדים או אנשים היפר-ספציפיים מהצ'אט. השלישית מבטיחה לקורא מה מחכה לו.
+- chapters — 4 עד 6 פרקים שהמצאת במיוחד לצ'אט הזה: הדרמות, האובססיות, הדינמיקות והאבולוציה שלו. לכל פרק:
+  - emoji — אחד שמתאים.
+  - title — כותרת פרק מקורית ומצחיקה בעברית (ראה דוגמאות). אף פעם לא גנרית.
+  - blocks — 4–8 בלוקים לסירוגין. type "paragraph": author = null, text = 3–5 משפטים. type "quote": author = מי ששלח, text = ציטוט מדויק. כל פרק נפתח ונסגר ב-paragraph, ויש בו 1–3 quote blocks. אחרי quote בא paragraph שמגיב אליו (חריג: שני quotes ברצף כשזו התכתבות אמיתית בין שני אנשים).
+- participants — כל מי שב-PARTICIPANTS, לפי הסדר. title — תואר עד 5 מילים. emoji — אחד. description — צלייה עשירה של 4–5 משפטים, עם לפחות שני נתונים מספריים עליו ועם הדפוס הכי מזוהה שלו. signatureQuote — ציטוט מדויק שמגדיר אותו ולא הופיע בפרקים, או null.
+- glossary — 3–5 ערכים, מילון הבדיחות הפנימיות. term — מילה או ביטוי שהקבוצה באמת משתמשת בהם (מ-catchphrases, topWords או ה-CHAT), כתוב בדיוק כמו בצ'אט. definition — הגדרה מילונית יבשה, משפט אחד או שניים ("פועל. מסמן את סוף השיחה, לא את המשכה."). מספרים רק מה-DATA.
+- awards — 3–4 פרסים, טקס האוסקר / היכל הבושה. title — שם הפרס, עד 5 מילים. emoji — אחד. winner — שם מ-PARTICIPANTS. reason — משפט אחד עם המספר המדויק מ-DATA שמצדיק את הזכייה (nightOwlPct, longestMessageChars, medianResponseMin, conversationsStartedPct, laughPct, questionPct, media, sharePct). בלי מספר — בלי פרס. כשיש מספיק משתתפים, כל פרס לזוכה אחר.
+- verdict — score 0–100 לבריאות הקשר, label של 2–4 מילים, text — פסקת סיום של 3–5 משפטים: נבואה יבשה על העתיד של הקבוצה, עם callback לאחד מה-topObsessions, שנגמרת בפאנץ'.`;
 
 // ---------------------------------------------------------------------------
 // JSON schema (OpenAI structured outputs, strict mode)
 // ---------------------------------------------------------------------------
 
 function buildSchema(participants: string[]) {
+  const str = { type: "string" };
+  const strList = { type: "array", items: str };
   const name = participants.length
     ? { type: "string", enum: participants }
-    : { type: "string" };
-  const highlight = {
-    type: "object",
-    additionalProperties: false,
-    required: ["author", "quote", "comment"],
-    properties: {
-      author: name,
-      quote: { type: "string" },
-      comment: { type: "string" },
-    },
-  };
-  const section = {
-    type: "object",
-    additionalProperties: false,
-    required: ["title", "body", "highlights"],
-    properties: {
-      title: { type: "string" },
-      body: { type: "string" },
-      highlights: { type: "array", items: highlight },
-    },
-  };
-  const str = { type: "string" };
+    : str;
   return {
     type: "object",
     additionalProperties: false,
     // `_plan` first: structured outputs generate in property order, so the
-    // model plans quotes and topics before it writes anything visible.
+    // model plans topics and quotes before it writes anything visible.
     required: [
       "_plan",
-      "group",
+      "headline",
+      "tagline",
+      "intro",
+      "chapters",
       "participants",
       "glossary",
       "awards",
-      "sections",
       "verdict",
     ],
     properties: {
       _plan: {
         type: "object",
         additionalProperties: false,
-        required: ["topObsessions", "quoteAssignments", "evolutionArc"],
+        required: [
+          "topObsessions",
+          "characterDynamics",
+          "quoteAssignments",
+          "evolutionArc",
+        ],
         properties: {
-          topObsessions: { type: "array", items: str },
-          quoteAssignments: { type: "array", items: str },
+          topObsessions: strList,
+          characterDynamics: strList,
+          quoteAssignments: strList,
           evolutionArc: str,
         },
       },
-      group: {
-        type: "object",
-        additionalProperties: false,
-        required: ["title", "tagline", "description"],
-        properties: {
-          title: { type: "string" },
-          tagline: { type: "string" },
-          description: { type: "string" },
+      headline: str,
+      tagline: str,
+      intro: strList,
+      chapters: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["emoji", "title", "blocks"],
+          properties: {
+            emoji: str,
+            title: str,
+            blocks: {
+              type: "array",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["type", "author", "text"],
+                properties: {
+                  type: { type: "string", enum: ["paragraph", "quote"] },
+                  author: { anyOf: [name, { type: "null" }] },
+                  text: str,
+                },
+              },
+            },
+          },
         },
       },
       participants: {
@@ -269,9 +287,9 @@ function buildSchema(participants: string[]) {
           required: ["name", "title", "emoji", "description", "signatureQuote"],
           properties: {
             name,
-            title: { type: "string" },
-            emoji: { type: "string" },
-            description: { type: "string" },
+            title: str,
+            emoji: str,
+            description: str,
             signatureQuote: { type: ["string", "null"] },
           },
         },
@@ -294,20 +312,14 @@ function buildSchema(participants: string[]) {
           properties: { title: str, emoji: str, winner: name, reason: str },
         },
       },
-      sections: {
-        type: "object",
-        additionalProperties: false,
-        required: [...SECTION_KEYS],
-        properties: Object.fromEntries(SECTION_KEYS.map((k) => [k, section])),
-      },
       verdict: {
         type: "object",
         additionalProperties: false,
         required: ["score", "label", "text"],
         properties: {
           score: { type: "integer" },
-          label: { type: "string" },
-          text: { type: "string" },
+          label: str,
+          text: str,
         },
       },
     },
@@ -362,14 +374,7 @@ function normalizeForMatch(s: string): string {
   return s.replace(/[‎‏…"'׳״“”‘’.,!?;:()\-–\s/]+/g, "").toLowerCase();
 }
 
-const SECTION_FALLBACK_TITLES: Record<SectionKey, string> = {
-  lineup: "סדר זיהוי",
-  time_capsule: "קפסולת זמן",
-  masks_off: "הרגע שבו המסכות יורדות",
-  close_up: "מבט מקרוב",
-  by_the_numbers: "המספרים לא משקרים",
-  red_flags: "דגלים אדומים (וירוקים)",
-};
+const trim = (s: string | null | undefined) => s?.trim() ?? "";
 
 function cleanReport(
   raw: RawReport,
@@ -388,8 +393,8 @@ function cleanReport(
     return (corpus.get(author) ?? []).some((c) => c.includes(q));
   };
 
-  // Each quote appears once across the whole report: first use wins
-  // (participant cards, then sections in display order).
+  // Each quote appears once across the whole report. First use wins, and the
+  // chapters claim first — they are the main event.
   const usedQuotes = new Set<string>();
   const claimQuote = (author: string, quote: string) => {
     if (!isReal(author, quote)) return false;
@@ -398,6 +403,28 @@ function cleanReport(
     usedQuotes.add(q);
     return true;
   };
+
+  // Unverified quote blocks are dropped on their own; the paragraphs around
+  // them stay, so the story still reads.
+  const chapters: ReportChapter[] = (raw.chapters ?? [])
+    .map((c) => ({
+      emoji: trim(c.emoji) || "📖",
+      title: trim(c.title),
+      blocks: (c.blocks ?? []).flatMap<ChapterBlock>((b) => {
+        const text = trim(b.text);
+        if (!text) return [];
+        if (b.type === "quote") {
+          return b.author &&
+            participants.includes(b.author) &&
+            claimQuote(b.author, text)
+            ? [{ type: "quote", author: b.author, text }]
+            : [];
+        }
+        return [{ type: "paragraph", text }];
+      }),
+    }))
+    .filter((c) => c.title && c.blocks.some((b) => b.type === "paragraph"))
+    .slice(0, CHAPTERS_MAX);
 
   // One card per real participant, in the original order, no duplicates.
   const byName = new Map<string, ReportParticipant>();
@@ -408,7 +435,7 @@ function cleanReport(
 
   const seenTerms = new Set<string>();
   const glossary = (raw.glossary ?? [])
-    .map((g) => ({ term: g.term?.trim() ?? "", definition: g.definition?.trim() ?? "" }))
+    .map((g) => ({ term: trim(g.term), definition: trim(g.definition) }))
     .filter((g) => {
       const key = normalizeForMatch(g.term);
       if (!key || !g.definition || seenTerms.has(key)) return false;
@@ -419,25 +446,23 @@ function cleanReport(
 
   const awards = (raw.awards ?? [])
     .filter(
-      (a) =>
-        participants.includes(a.winner) && a.title?.trim() && a.reason?.trim(),
+      (a) => participants.includes(a.winner) && trim(a.title) && trim(a.reason),
     )
     .map((a) => ({
-      title: a.title.trim(),
-      emoji: a.emoji?.trim() || "🏆",
+      title: trim(a.title),
+      emoji: trim(a.emoji) || "🏆",
       winner: a.winner,
-      reason: a.reason.trim(),
+      reason: trim(a.reason),
     }))
     .slice(0, AWARDS_MAX);
 
   // Built field by field so `_plan` (and anything else unexpected) is never
   // stored in Supabase or sent to the browser.
   return {
-    group: {
-      title: raw.group.title,
-      tagline: raw.group.tagline,
-      description: raw.group.description,
-    },
+    headline: trim(raw.headline),
+    tagline: trim(raw.tagline),
+    intro: (raw.intro ?? []).map(trim).filter(Boolean).slice(0, INTRO_MAX),
+    chapters,
     participants: participants
       .filter((name) => byName.has(name))
       .map((name) => {
@@ -455,17 +480,6 @@ function cleanReport(
       }),
     glossary,
     awards,
-    sections: SECTION_KEYS.map((key) => {
-      const s = raw.sections?.[key];
-      return {
-        key,
-        title: s?.title?.trim() || SECTION_FALLBACK_TITLES[key],
-        body: s?.body ?? "",
-        highlights: (s?.highlights ?? []).filter((h) =>
-          claimQuote(h.author, h.quote),
-        ),
-      };
-    }).filter((s) => s.body.trim()),
     verdict: {
       score: Math.max(0, Math.min(100, Math.round(raw.verdict.score))),
       label: raw.verdict.label,
@@ -517,11 +531,10 @@ export async function analyzeChatWithOpenAI(
     },
     body: JSON.stringify({
       model,
-      // Lower than before: verbatim quotes survive `isReal` more often, and
-      // the dry tone holds up without the extra randomness.
+      // Low enough that verbatim quotes survive `isReal`, high enough for wit.
       temperature: 0.72,
-      // Room for the hidden `_plan` plus glossary and awards (4o-mini caps at 16k).
-      max_tokens: 12000,
+      // A 1,500–2,200 word Hebrew essay + plan + cards; gpt-4o caps at 16,384.
+      max_tokens: 16000,
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: buildUserPrompt(payload) },
@@ -529,13 +542,13 @@ export async function analyzeChatWithOpenAI(
       response_format: {
         type: "json_schema",
         json_schema: {
-          name: "chat_roast_report",
+          name: "chat_roast_essay",
           strict: true,
           schema: buildSchema(payload.participants),
         },
       },
     }),
-    signal: signal ?? AbortSignal.timeout(120_000),
+    signal: signal ?? AbortSignal.timeout(280_000),
   });
 
   if (!response.ok) {
@@ -573,5 +586,9 @@ export async function analyzeChatWithOpenAI(
     throw new OpenAIAnalyzerError("OpenAI returned invalid JSON.");
   }
 
-  return cleanReport(raw, payload.blocks, payload.participants);
+  const report = cleanReport(raw, payload.blocks, payload.participants);
+  if (report.chapters.length === 0 || !report.headline) {
+    throw new OpenAIAnalyzerError("The model returned an empty essay.");
+  }
+  return report;
 }

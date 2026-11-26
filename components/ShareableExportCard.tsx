@@ -244,7 +244,7 @@ function TopEmojis({ emojis }: { emojis: AnalysisResult["stats"]["topEmojis"] })
 }
 
 function titleFor(result: AnalysisResult, report: AIReport): string {
-  if (!result.groupName) return report.group.title;
+  if (!result.groupName) return report.headline;
   return result.category === "couple"
     ? `הדוח של ${result.groupName}`
     : `הדוח של קבוצת ${result.groupName}`;
@@ -271,7 +271,8 @@ export default function ShareableExportCard({
 }) {
   const { stats } = result;
   const title = titleFor(result, report);
-  const roast = report.group.description;
+  // The tagline is written to stand alone; the intro is too long for a tile.
+  const roast = report.tagline || report.verdict.text;
   const roastSize = sizeFor(
     roast.length,
     [

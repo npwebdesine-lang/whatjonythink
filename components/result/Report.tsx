@@ -1,36 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, LockKeyhole } from "lucide-react";
-import type { AIReport, ReportParticipant } from "@/lib/openaiAnalyzer";
+import { LockKeyhole } from "lucide-react";
+import type {
+  AIReport,
+  ChapterBlock,
+  ReportParticipant,
+} from "@/lib/openaiAnalyzer";
 import type { UserStats } from "@/lib/whatsappParser";
 import { readRevealed, saveRevealed } from "@/lib/resultStore";
 import { CRITIC_NAME } from "@/lib/shareText";
 import { userColor } from "./Charts";
 import StoryButton from "./StoryButton";
 
-function Paragraphs({
-  text,
-  className = "",
-}: {
-  text: string;
-  className?: string;
-}) {
-  return (
-    <>
-      {text
-        .split(/\n{2,}/)
-        .filter(Boolean)
-        .map((p, i) => (
-          <p key={i} className={className}>
-            {p}
-          </p>
-        ))}
-    </>
-  );
-}
-
-/** Opened cards/sections, persisted for the tab so a refresh keeps them open. */
+/** Opened cards, persisted for the tab so a refresh keeps them open. */
 function useRevealed() {
   // The result page only renders after hydration, so sessionStorage is safe here.
   const [revealed, setRevealed] = useState(readRevealed);
@@ -41,15 +24,120 @@ function useRevealed() {
       saveRevealed(next);
       return next;
     });
-  const toggle = (id: string) =>
-    setRevealed((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      saveRevealed(next);
-      return next;
-    });
-  return { revealed, reveal, toggle };
+  return { revealed, reveal };
+}
+
+// ---------------------------------------------------------------------------
+// The essay — intro + invented chapters with chat quotes woven in
+// ---------------------------------------------------------------------------
+
+const WORDS_PER_MINUTE = 200;
+
+function readingMinutes(report: AIReport): number {
+  const text = [
+    ...report.intro,
+    ...report.chapters.flatMap((c) => c.blocks.map((b) => b.text)),
+  ].join(" ");
+  const words = text.split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.round(words / WORDS_PER_MINUTE));
+}
+
+const PROSE =
+  "font-display text-[1.2rem] leading-[1.9] text-ink sm:text-[1.3rem]";
+
+/** A quote from the chat, drawn as an incoming WhatsApp bubble. */
+function ChatBubble({
+  author,
+  text,
+  users,
+}: {
+  author: string;
+  text: string;
+  users: UserStats[];
+}) {
+  return (
+    <figure className="flex justify-start py-1">
+      <div className="wa-tail bubble-in max-w-[88%] rounded-[18px] bg-cream px-4 pb-2.5 pt-2 shadow-[0_1px_2px_rgb(15_42_34/0.14)] sm:max-w-[80%]">
+        <figcaption className="flex items-center gap-1.5 text-sm font-semibold text-ink-soft">
+          <span
+            className="size-2 shrink-0 rounded-full"
+            style={{ background: userColor(users, author) }}
+            aria-hidden
+          />
+          <bdi>{author}</bdi>
+        </figcaption>
+        <blockquote className="mt-0.5 text-[1.05rem] leading-relaxed" dir="auto">
+          {text}
+        </blockquote>
+      </div>
+    </figure>
+  );
+}
+
+function Block({ block, users }: { block: ChapterBlock; users: UserStats[] }) {
+  return block.type === "quote" ? (
+    <ChatBubble author={block.author} text={block.text} users={users} />
+  ) : (
+    <p className={PROSE}>{block.text}</p>
+  );
+}
+
+export function Essay({
+  report,
+  users,
+}: {
+  report: AIReport;
+  users: UserStats[];
+}) {
+  return (
+    <article className="mx-auto max-w-2xl">
+      <p className="text-sm text-ink-soft">
+        מאת {CRITIC_NAME} · {readingMinutes(report)} דקות קריאה
+      </p>
+
+      <div className="mt-8 space-y-6">
+        {report.intro.map((p, i) => (
+          <p
+            key={i}
+            className={
+              i === 0
+                ? "font-display text-[1.45rem] leading-[1.75] sm:text-[1.6rem]"
+                : PROSE
+            }
+          >
+            {p}
+          </p>
+        ))}
+      </div>
+
+      {report.chapters.map((c, i) => {
+        const id = `chapter-${i + 1}`;
+        return (
+          <section key={id} aria-labelledby={id} className="mt-20">
+            <p className="text-sm font-semibold text-roast">פרק {i + 1}</p>
+            <h2
+              id={id}
+              className="mt-2 font-display text-3xl font-bold leading-tight sm:text-[2.6rem]"
+            >
+              <span className="me-2" aria-hidden>
+                {c.emoji}
+              </span>
+              {c.title}
+            </h2>
+            <div className="mt-7 space-y-6">
+              {c.blocks.map((b, j) => (
+                <Block key={j} block={b} users={users} />
+              ))}
+            </div>
+          </section>
+        );
+      })}
+
+      <p className="mt-16 text-center text-2xl text-ink-faint" aria-hidden>
+        ✦ ✦ ✦
+      </p>
+    </article>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -110,7 +198,7 @@ function Dossier({
         <h3 className="mt-5 font-display text-[1.75rem] font-bold leading-tight">
           {p.title}
         </h3>
-        <p className="mt-3 leading-relaxed text-ink-soft">{p.description}</p>
+        <p className="mt-3 leading-[1.8] text-ink-soft">{p.description}</p>
         {p.signatureQuote && (
           <blockquote className="bubble-in mt-5 w-fit max-w-full self-start rounded-2xl bg-bubble px-4 py-2.5">
             <p className="leading-relaxed" dir="auto">
@@ -170,7 +258,7 @@ export function Participants({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="font-display text-4xl font-bold sm:text-5xl">
-            המשתתפים
+            התיקים האישיים
           </h2>
           <p className="mt-2 text-lg text-ink-soft">
             לכל אחד יש תיק. ערעורים לא יתקבלו.
@@ -213,7 +301,6 @@ export function Awards({
   report: AIReport;
   users: UserStats[];
 }) {
-  // Reports cached before awards existed have no field at all.
   const awards = report.awards ?? [];
   if (awards.length === 0) return null;
 
@@ -295,130 +382,6 @@ export function Glossary({ report }: { report: AIReport }) {
         ))}
       </dl>
     </section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Insights — accordion chapters
-// ---------------------------------------------------------------------------
-
-function firstSentence(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  const end = flat.search(/[.!?](\s|$)/);
-  return end > 0 && end < 140
-    ? flat.slice(0, end + 1)
-    : `${flat.slice(0, 120)}…`;
-}
-
-export function Insights({
-  report,
-  users,
-}: {
-  report: AIReport;
-  users: UserStats[];
-}) {
-  const { revealed, toggle } = useRevealed();
-  // The first chapter starts open; the rest are teased.
-  const isOpen = (key: string, i: number) =>
-    i === 0 ? !revealed.has(`s:${key}:closed`) : revealed.has(`s:${key}`);
-
-  return (
-    <div className="space-y-6">
-      {report.sections.map((s, i) => {
-        const open = isOpen(s.key, i);
-        const id = `section-${s.key}`;
-        return (
-          <section
-            key={s.key}
-            aria-labelledby={id}
-            className="border-b border-line pb-6"
-          >
-            <h2
-              id={id}
-              className="font-display text-4xl font-bold leading-tight sm:text-5xl"
-            >
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-controls={`${id}-body`}
-                onClick={() =>
-                  toggle(i === 0 ? `s:${s.key}:closed` : `s:${s.key}`)
-                }
-                className="flex w-full items-start justify-between gap-4 text-start"
-              >
-                <span>
-                  <span className="me-3 align-middle text-lg font-medium text-ink-faint tabular-nums">
-                    {String(i + 1).padStart(2, "0")}
-                  </span>
-                  {s.title}
-                </span>
-                <ChevronDown
-                  className={`mt-2 size-8 shrink-0 text-ink-soft transition-transform duration-300 ${open ? "rotate-180" : ""}`}
-                  aria-hidden
-                />
-              </button>
-            </h2>
-
-            {!open && (
-              <p className="mt-3 max-w-3xl text-lg text-ink-soft">
-                {firstSentence(s.body)}{" "}
-                <span className="font-semibold text-ink">להמשך…</span>
-              </p>
-            )}
-
-            <div
-              id={`${id}-body`}
-              className={`accordion ${open ? "accordion-open" : ""}`}
-              inert={!open}
-            >
-              <div className="overflow-hidden">
-                <div className="pt-6">
-                  <p className="mb-2 text-sm font-medium text-ink-soft">
-                    {CRITIC_NAME}
-                  </p>
-                  <div className="bubble-in w-fit max-w-3xl space-y-4 rounded-[28px] bg-ink px-6 py-6 text-paper sm:px-9 sm:py-8">
-                    <Paragraphs
-                      text={s.body}
-                      className="font-display text-xl leading-[1.7] sm:text-[1.4rem]"
-                    />
-                  </div>
-
-                  {s.highlights.length > 0 && (
-                    <ul className="mt-6 space-y-5 sm:ps-16">
-                      {s.highlights.map((h, j) => (
-                        <li key={j} className="flex flex-col items-end">
-                          <figure className="bubble-out w-fit max-w-[92%] rounded-[22px] border border-line bg-card px-5 py-3.5 sm:max-w-[80%]">
-                            <figcaption className="mb-1 flex items-center gap-2 text-sm font-semibold">
-                              <span
-                                className="size-2 rounded-full"
-                                style={{
-                                  background: userColor(users, h.author),
-                                }}
-                                aria-hidden
-                              />
-                              <bdi>{h.author}</bdi>
-                            </figcaption>
-                            <blockquote
-                              className="text-lg leading-relaxed"
-                              dir="auto"
-                            >
-                              <span className="marker">{h.quote}</span>
-                            </blockquote>
-                          </figure>
-                          <p className="mt-2 max-w-[80%] text-end font-display text-lg leading-snug text-ink-soft">
-                            {h.comment}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
-            </div>
-          </section>
-        );
-      })}
-    </div>
   );
 }
 

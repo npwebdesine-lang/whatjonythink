@@ -13,13 +13,7 @@ export function buildShareText({
   const lines: string[] = [];
 
   if (report) {
-    lines.push(
-      `${report.group.title}`,
-      report.group.tagline,
-      "",
-      report.group.description,
-      "",
-    );
+    lines.push(report.headline, report.tagline, "", report.intro[0] ?? "", "");
   } else {
     lines.push(`הצ׳אט שלנו לפי ${CRITIC_NAME}`, "");
   }
