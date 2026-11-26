@@ -94,7 +94,17 @@ function TalkDonut({ stats }: { stats: AnalysisResult["stats"] }) {
 
   const radius = 72;
   const circumference = 2 * Math.PI * radius;
-  let offset = 0;
+  // Each slice's arc length and where it starts, computed up front so the
+  // render stays pure (no mutation inside the JSX map).
+  const arcs = slices.reduce<Array<{ length: number; start: number }>>(
+    (acc, s) => {
+      const prev = acc[acc.length - 1];
+      const start = prev ? prev.start + prev.length : 0;
+      const length = total ? (s.count / total) * circumference : 0;
+      return [...acc, { length, start }];
+    },
+    [],
+  );
 
   return (
     <section
@@ -124,10 +134,10 @@ function TalkDonut({ stats }: { stats: AnalysisResult["stats"] }) {
           style={{ flexShrink: 0 }}
         >
           <g transform="rotate(-90 90 90)">
-            {slices.map((s) => {
-              const length = total ? (s.count / total) * circumference : 0;
+            {slices.map((s, i) => {
+              const { length, start } = arcs[i];
               const dash = Math.max(0, length - (slices.length > 1 ? 2.5 : 0));
-              const circle = (
+              return (
                 <circle
                   key={s.name}
                   cx={90}
@@ -137,11 +147,9 @@ function TalkDonut({ stats }: { stats: AnalysisResult["stats"] }) {
                   stroke={s.color}
                   strokeWidth={28}
                   strokeDasharray={`${dash} ${circumference - dash}`}
-                  strokeDashoffset={-offset}
+                  strokeDashoffset={-start}
                 />
               );
-              offset += length;
-              return circle;
             })}
           </g>
         </svg>
