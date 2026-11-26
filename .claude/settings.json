@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(node --version)",
+      "PowerShell(Get-Content .env.local | ForEach-Object { \\($_ -split '='\\)[0] }; Test-Path node_modules/openai; Get-ChildItem app -Recurse -File | Select-Object -ExpandProperty FullName)",
+      "PowerShell(Get-ChildItem node_modules/next/dist/docs -Recurse -File | Where-Object { $_.Name -match 'route|formdata|form' } | Select-Object -ExpandProperty FullName)",
+      "PowerShell($env:OPENAI_API_KEY = \"sk-invalid-test\"; npx next dev -p 3137)",
+      "PowerShell(npx next dev -p 3137)",
+      "mcp__plugin_playwright_playwright__browser_resize",
+      "mcp__plugin_playwright_playwright__browser_navigate",
+      "mcp__plugin_playwright_playwright__browser_take_screenshot",
+      "mcp__plugin_playwright_playwright__browser_evaluate",
+      "Bash(echo \"exit: $?\")",
+      "Bash(timeout 60 npx -y skills add --help)",
+      "Bash(timeout 90 npx -y skills add supabase/agent-skills -l)",
+      "Bash(timeout 120 npx -y skills add supabase/agent-skills -a claude-code -s '*' -y)",
+      "Bash(grep -vE \"Cloning|^\\\\s*$\")",
+      "Bash(npx -y tsx --tsconfig tsconfig.json __TRACKED_VAR__/alias.test.tsx)",
+      "PowerShell($env:NODE_PATH = \\(Resolve-Path \"node_modules\"\\).Path; npx -y tsx --tsconfig tsconfig.json \"C:\\\\Users\\\\npata\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\259cb78e3596902a\\\\5fbb99b7-37e2-493c-8e41-f07ce0b56f06\\\\scratchpad\\\\alias.test.tsx\" | Select-Object -Last 30)",
+      "PowerShell($env:NODE_PATH = \\(Resolve-Path \"node_modules\"\\).Path; npx -y tsx --tsconfig tsconfig.json \"C:\\\\Users\\\\npata\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\259cb78e3596902a\\\\5fbb99b7-37e2-493c-8e41-f07ce0b56f06\\\\scratchpad\\\\alias.test.tsx\" | Select-Object -Last 30; Remove-Item Env:NODE_PATH; npx tsc --noEmit; \"TSC: $LASTEXITCODE\"; npm run lint 2>&1 | Select-Object -Last 8; \"LINT: $LASTEXITCODE\"; npm run build 2>&1 | Select-Object -Last 14; \"BUILD: $LASTEXITCODE\")",
+      "PowerShell($env:NODE_PATH = \\(Resolve-Path \"node_modules\"\\).Path; npx -y tsx --tsconfig tsconfig.json \"C:\\\\Users\\\\npata\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\259cb78e3596902a\\\\5fbb99b7-37e2-493c-8e41-f07ce0b56f06\\\\scratchpad\\\\alias.test.tsx\" | Select-Object -Last 30; Remove-Item Env:NODE_PATH; npx tsc --noEmit; \"TSC: $LASTEXITCODE\"; npm run lint 2>&1 | Select-Object -Last 8; \"LINT: $LASTEXITCODE\"; npm run build 2>&1 | Select-Object -Last 12; \"BUILD: $LASTEXITCODE\")",
+      "Bash(npm view *)",
+      "Read(//c/Program Files/Google/Chrome/Application/**)",
+      "PowerShell(npm install dom-to-image-more 2>&1 | Select-Object -Last 4; \"NPM: $LASTEXITCODE\"; Get-Content node_modules/dom-to-image-more/package.json | Select-String '\"version\"|\"types\"|\"main\"'; Get-Content node_modules/dom-to-image-more/dom-to-image-more.d.ts -ErrorAction SilentlyContinue | Select-Object -First 40; Test-Path \"C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe\"; $sp=\"C:\\\\Users\\\\npata\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\259cb78e3596902a\\\\5fbb99b7-37e2-493c-8e41-f07ce0b56f06\\\\scratchpad\\\\browser\"; New-Item -ItemType Directory -Force $sp | Out-Null; Push-Location $sp; npm init -y 2>&1 | Out-Null; npm install playwright-core html2canvas 2>&1 | Select-Object -Last 2; Pop-Location)",
+      "PowerShell(npx next start -p 3125)",
+      "PowerShell(Start-Sleep -Seconds 4; $dir = \"C:\\\\Users\\\\npata\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\259cb78e3596902a\\\\5fbb99b7-37e2-493c-8e41-f07ce0b56f06\\\\scratchpad\\\\browser\"; Push-Location $dir; npx -y tsx harness.ts $dir; \"EXIT: $LASTEXITCODE\"; Pop-Location)",
+      "PowerShell($dir = \"C:\\\\Users\\\\npata\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\259cb78e3596902a\\\\5fbb99b7-37e2-493c-8e41-f07ce0b56f06\\\\scratchpad\\\\browser\"; $env:PLAYWRIGHT_BROWSERS_PATH = \"$dir\\\\pw\"; Push-Location $dir; Get-Process -Name node -ErrorAction SilentlyContinue | Out-Null; npx playwright-core install webkit 2>&1 | Select-Object -Last 3; \"INSTALL: $LASTEXITCODE\"; Pop-Location)"
+    ]
+  }
+}
